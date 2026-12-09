@@ -2,7 +2,7 @@
 % Please edit documentation in R/lda.R
 \name{textmodel_lda}
 \alias{textmodel_lda}
-\title{Unsupervised Latent Dirichlet allocation}
+\title{Unsupervised latent Dirichlet allocation}
 \usage{
 textmodel_lda(
   x,
@@ -12,8 +12,11 @@ textmodel_lda(
   alpha = 0.5,
   beta = 0.1,
   gamma = 0,
+  adjust_alpha = 0,
   model = NULL,
+  update_model = FALSE,
   batch_size = 1,
+  include_data = TRUE,
   verbose = quanteda_options("verbose")
 )
 }
@@ -35,12 +38,21 @@ reaching \code{max_iter}. See details.}
 paragraphs. When \code{gamma > 0}, Gibbs sampling of topics for the current
 document is affected by the previous document's topics.}
 
+\item{adjust_alpha}{[experimental] if \code{adjust_alpha > 0}, automatically adjust
+\code{alpha} by the size of the topics. The smallest value of adjusted \code{alpha}
+will be \code{alpha * (1 - adjust_alpha)}.}
+
 \item{model}{a fitted LDA model; if provided, \code{textmodel_lda()} inherits
 parameters from an existing model. See details.}
+
+\item{update_model}{if \code{TRUE}, update the terms of \code{model} to recognize unseen
+words.}
 
 \item{batch_size}{split the corpus into the smaller batches (specified in
 proportion) for distributed computing; it is disabled when a batch include
 all the documents \code{batch_size = 1.0}. See details.}
+
+\item{include_data}{if \code{TRUE}, save \code{x} in the fitted object.}
 
 \item{verbose}{logical; if \code{TRUE} print diagnostic information during
 fitting.}
@@ -48,16 +60,25 @@ fitting.}
 \value{
 Returns a list of model parameters:
 \item{k}{the number of topics.}
-\item{last_iter}{the number of iterations in Gibbs sampling}
-\item{phi}{the distribution of words over topics.}
-\item{theta}{the distribution of topics over documents.}
+\item{last_iter}{the number of iterations in Gibbs sampling.}
+\item{max_iter}{the maximum number of iterations in Gibbs sampling.}
+\item{auto_iter}{the use of \code{auto_iter}}
+\item{adjust_alpha}{the value of \code{adjust_alpha}.}
+\item{alpha}{the smoothing parameter for \code{theta}.}
+\item{beta}{the smoothing parameter for \code{phi}.}
+\item{epsilon}{the amount of adjustment for \code{adjust_alpha}.}
+\item{gamma}{the gamma parameter for Sequential LDA.}
+\item{phi}{the posterior distribution of words over topics.}
+\item{theta}{the posterior distribution of topics over documents.}
 \item{words}{the raw frequency count of words assigned to topics.}
+\item{ntoken}{the number of tokens in each document.}
 \item{data}{the original input of \code{x}.}
+\item{concatenator}{the concatenator in \code{x}.}
 \item{call}{the command used to execute the function.}
 \item{version}{the version of the seededlda package.}
 }
 \description{
-Implements unsupervised Latent Dirichlet allocation (LDA). Users can run
+Implements unsupervised latent Dirichlet allocation (LDA). Users can run
 Seeded LDA by setting \code{gamma > 0}.
 }
 \details{
@@ -106,8 +127,5 @@ topics(lda)
 Newman, D., Asuncion, A., Smyth, P., & Welling, M. (2009). Distributed
 Algorithms for Topic Models. The Journal of Machine Learning Research, 10,
 1801–1828.
-}
-\seealso{
-\link[topicmodels:lda]{LDA} \link[keyATM:weightedLDA]{weightedLDA}
 }
 \keyword{textmodel}

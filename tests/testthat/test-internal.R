@@ -89,11 +89,11 @@ test_that("tfm is working without matches", {
 
     # no match
     tfm11 <- seededlda:::tfm(dfmt, dictionary(list(X = "x", Y = "y")),
-                             residual = 1, balance = TRUE)
+                             residual = 1)
     expect_equal(rowSums(tfm11), c("X" = 0, "Y" = 0, "other" = 0))
 
     tfm12 <- seededlda:::tfm(dfmt, dictionary(list(X = character(), Y = character())),
-                             residual = 1, balance = TRUE)
+                             residual = 1)
     expect_equal(rowSums(tfm12), c("X" = 0, "Y" = 0, "other" = 0))
 })
 
@@ -102,19 +102,58 @@ test_that("tfm works with ngrams", {
 
     txt <- c("UN is the United Nations.",
              "ICC is the International Criminal Court.")
-    toks <- tokens(txt)
+    toks <- tokens(txt, concatenator = " ")
     dict <- dictionary(list("un" = c("united nations", "un"),
                             "icc" = c("international criminal court", "icc")))
-    toks1 <- tokens_compound(toks, dict, concatenator = " ")
+    toks1 <- tokens_compound(toks, dict)
     dfmt1 <- dfm(toks1)
     expect_equal(rowSums(seededlda:::tfm(dfmt1, dict)),
                  c("un" = 2, "icc" = 2, "other" = 0))
 
+    skip_if_not_installed("quanteda", "4.2.0")
     toks2 <- tokens_compound(toks, dict, concatenator = "+")
     dfmt2 <- dfm(toks2)
     expect_equal(rowSums(seededlda:::tfm(dfmt2, dict)),
-                 c("un" = 2, "icc" = 2, "other" = 0))
+                 c("un" = 1, "icc" = 1, "other" = 0))
 })
+
+test_that("tfm works with dfm with x in docvars (#87)", {
+
+	dict <- dictionary(list("A" = "a", "B" = "b"))
+	dat <- data.frame(text = c("a b c", "A B C"),
+					  x = c(1, 2))
+	corp <- corpus(dat)
+	toks <- tokens(corp)
+	dfmt <- dfm(toks)
+
+	expect_equal(
+		as.matrix(seededlda:::tfm(dfmt, dict, residual = 1)),
+		matrix(c(2, 0, 0, 0, 2, 0, 0, 0 ,0), nrow = 3,
+			   dimnames = list(c("A", "B", "other"), c("a", "b", "c")))
+	)
+
+})
+
+test_that("tfm does not show messages", {
+
+	skip_if_not_installed("quanteda", "4.6.0")
+
+	dict <- dictionary(list("A" = "a", "B" = "b"))
+	dat <- data.frame(text = c("a b c", "A B C"),
+					  x = c(1, 2))
+	corp <- corpus(dat)
+	toks <- tokens(corp)
+	dfmt <- dfm(toks)
+
+	quanteda_options(verbose = TRUE)
+
+	expect_silent(
+		seededlda:::tfm(dfmt, dict, residual = 1)
+	)
+
+	quanteda_options(verbose = FALSE) # reset
+})
+
 
 test_that("levels is working", {
 

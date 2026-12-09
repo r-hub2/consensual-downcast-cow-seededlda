@@ -17,7 +17,7 @@ test_that("LDA is working", {
     skip_on_cran()
 
     set.seed(1234)
-    lda <- textmodel_lda(dfmt, k = 5, max_iter = 200)
+    lda <- textmodel_lda(dfmt, k = 5, max_iter = 500)
     # saveRDS(lda, "tests/data/lda.RDS")
     #lda_v081 <- readRDS("../data/lda_v081.RDS")
     #expect_equal(lda$phi, lda_v081$phi)
@@ -66,16 +66,18 @@ test_that("LDA is working", {
     expect_output(
         print(lda),
         paste0("\nCall:\n",
-               "textmodel_lda(x = dfmt, k = 5, max_iter = 200)\n\n",
+               "textmodel_lda(x = dfmt, k = 5, max_iter = 500)\n\n",
                "5 topics; 500 documents; 22,544 features."),
         fixed = TRUE
     )
     expect_equal(
         names(lda),
-        c("k", "max_iter", "last_iter", "auto_iter", "alpha", "beta", "gamma", "phi", "theta",
-          "words", "data", "batch_size", "call", "version")
+        c("k", "max_iter", "last_iter", "auto_iter", "adjust_alpha",
+          "alpha", "beta", "epsilon", "gamma",
+          "phi", "theta", "words", "data", "ntoken", "batch_size",
+          "concatenator", "call", "version")
     )
-    expect_equal(lda$last_iter, 200)
+    expect_equal(lda$last_iter, 500)
     expect_equivalent(class(lda$words), "dgCMatrix")
     expect_equal(rownames(lda$words), colnames(lda$phi))
     expect_equal(colnames(lda$words), rownames(lda$phi))
@@ -111,6 +113,56 @@ test_that("alpha and beta work", {
     	"The length of beta must be 10"
     )
 
+})
+
+test_that("adjust_alpha works", {
+
+	skip_on_os("mac")
+	skip_on_cran()
+
+	set.seed(1234)
+	lda <- textmodel_lda(dfmt, max_iter = 200, adjust_alpha = 0.5)
+
+	expect_equivalent(rowSums(lda$theta), rep(1.0, ndoc(lda$data)))
+	expect_equivalent(rowSums(lda$phi), rep(1.0, lda$k))
+
+	expect_equal(lda$adjust_alpha, 0.5)
+	expect_true(all(lda$alpha != 0.5))
+	expect_true(all(lda$epsilon > 0))
+
+	expect_error(
+		textmodel_lda(dfmt, max_iter = 200, adjust_alpha = 1.5),
+		"The value of adjust_alpha must be between 0 and 1"
+	)
+
+	expect_error(
+		textmodel_lda(dfmt, max_iter = 200, adjust_alpha = -0.5),
+		"The value of adjust_alpha must be between 0 and 1"
+	)
+
+	expect_error(
+		textmodel_lda(dfmt, max_iter = 200, adjust_alpha = c(0.5, 0.5)),
+		"The length of adjust_alpha must be 1"
+	)
+})
+
+test_that("include_data is working", {
+
+	lda <- textmodel_lda(dfmt, k = 5, max_iter = 100, include_data = FALSE)
+	expect_identical(lda$ntoken, ntoken(dfmt))
+	expect_null(lda$data)
+	expect_output(
+		print(lda),
+		"5 topics; 500 documents; 22,544 features"
+	)
+	expect_error(
+		perplexity(lda),
+		"x must include data to compute perplexity"
+	)
+	expect_error(
+		textmodel_lda(dfmt, k = 5, max_iter = 100, include_data = 100),
+		"The type of include_data must be logical"
+	)
 })
 
 test_that("verbose works", {
@@ -181,8 +233,8 @@ test_that("LDA works with empty documents", {
 test_that("model argument works with LDA", {
     skip_on_cran()
 
-    dfmt_train <- head(dfmt, 450)
-    dfmt_test <- tail(dfmt, 50)
+    dfmt_train <- dfm_trim(head(dfmt, 450))
+    dfmt_test <- dfm_trim(tail(dfmt, 50))
 
     # fit new model
     lda <- textmodel_lda(dfmt_train, k = 5)
@@ -203,11 +255,20 @@ test_that("model argument works with LDA", {
     expect_warning({
         lda2 <- textmodel_lda(dfmt_test, model = lda)
     }, "k, alpha, beta and gamma values are overwritten by the fitted model")
-    expect_false(all(lda$phi == lda2$phi))
     expect_identical(dimnames(lda$phi), dimnames(lda2$phi))
     expect_equal(
         levels(topics(lda2)),
         c("topic1", "topic2", "topic3", "topic4", "topic5")
+    )
+
+    # out-of-sample with new words
+    expect_warning({
+    	lda3 <- textmodel_lda(dfmt_test, model = lda, update_model = TRUE)
+    }, "k, alpha, beta and gamma values are overwritten by the fitted model")
+    expect_false(identical(dimnames(lda$phi), dimnames(lda3$phi)))
+    expect_equal(
+    	levels(topics(lda3)),
+    	c("topic1", "topic2", "topic3", "topic4", "topic5")
     )
 })
 

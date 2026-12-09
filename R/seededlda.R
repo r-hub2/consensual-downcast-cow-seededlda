@@ -1,6 +1,6 @@
-#' Semisupervised Latent Dirichlet allocation
+#' Semisupervised latent Dirichlet allocation
 #'
-#' Implements semisupervised Latent Dirichlet allocation
+#' Implements semisupervised latent Dirichlet allocation
 #' (Seeded LDA). `textmodel_seededlda()` allows users to specify
 #' topics using a seed word dictionary. Users can run Seeded Sequential LDA by
 #' setting `gamma > 0`.
@@ -30,7 +30,6 @@
 #'   A Semi-supervised Algorithm for Topic-specific Analysis of Sentences".
 #'   doi:10.1177/08944393231178605. *Social Science Computer Review*.
 #' @returns The same as [textmodel_lda()] with extra elements for `dictionary`.
-#' @seealso [keyATM][keyATM::keyATM]
 #' @examples
 #' \donttest{
 #' require(seededlda)
@@ -57,8 +56,8 @@ textmodel_seededlda <- function(
     x, dictionary, levels = 1,
     valuetype = c("glob", "regex", "fixed"), case_insensitive = TRUE,
     residual = 0, weight = 0.01, max_iter = 2000, auto_iter = FALSE,
-    alpha = 0.5, beta = 0.1, gamma = 0, batch_size = 1.0,
-    ..., verbose = quanteda_options("verbose")
+    alpha = 0.5, beta = 0.1, gamma = 0, adjust_alpha = 0.0, batch_size = 1.0,
+    include_data = TRUE, ..., verbose = quanteda_options("verbose")
 ) {
     UseMethod("textmodel_seededlda")
 }
@@ -68,33 +67,37 @@ textmodel_seededlda.dfm <- function(
     x, dictionary, levels = 1,
     valuetype = c("glob", "regex", "fixed"), case_insensitive = TRUE,
     residual = 0, weight = 0.01, max_iter = 2000, auto_iter = FALSE,
-    alpha = 0.5, beta = 0.1, gamma = 0, batch_size = 1.0,
-    ..., verbose = quanteda_options("verbose")
+    alpha = 0.5, beta = 0.1, gamma = 0, adjust_alpha = 0.0, batch_size = 1.0,
+    include_data = TRUE, ..., verbose = quanteda_options("verbose")
 ) {
 
     residual <- check_integer(residual, min_len = 1, max_len = 1, min = 0)
     weight <- check_double(weight, min_len = 0, max_len = Inf, min = 0, max = 1)
     levels <- check_integer(levels, min_len = 1, max_len = 100, min = 1)
-    seeds <- tfm(x, dictionary, levels = levels, weight = weight, residual = residual,
-                 ..., verbose = verbose)
+    seeds <- tfm(x, dictionary, levels, valuetype, case_insensitive,
+    			 weight, residual, ...)
     if (!identical(colnames(x), colnames(seeds)))
         stop("seeds must have the same features")
     k <- nrow(seeds)
     label <- rownames(seeds)
 
-    result <- lda(x, k, label, max_iter, auto_iter, alpha, beta, gamma, t(seeds), NULL, batch_size, verbose)
-    result$dictionary <- dictionary
-    result$valuetype <- valuetype
-    result$case_insensitive <- case_insensitive
-    result$seeds <- seeds # TODO: change to omega?
-    result$residual <- residual
-    result$weight <- weight
-    return(result)
+    temp <- lda(x, k, label, max_iter, auto_iter, alpha, beta, gamma, adjust_alpha,
+    	        seeds, NULL, batch_size, include_data, verbose)
+
+    build_seededlda(
+		model = temp,
+		dictionary = dictionary,
+		valuetype = valuetype,
+		case_insensitive = case_insensitive,
+		seeds = seeds, # TODO: change to omega?
+		residual = residual,
+		weight = weight
+    )
 }
 
 #' Print method for a LDA model
-#' @param x for print method, the object to be printed
-#' @param ... unused
+#' @param x for print method, the object to be printed.
+#' @param ... unused.
 #' @method print textmodel_lda
 #' @keywords internal
 #' @export
@@ -102,19 +105,19 @@ print.textmodel_lda <- function(x, ...) {
     cat("\nCall:\n")
     print(x$call)
     cat("\n", prettyNum(x$k, big.mark = ","), " topics; ",
-        prettyNum(ndoc(x$data), big.mark = ","), " documents; ",
-        prettyNum(nfeat(x$data), big.mark = ","), " features.",
+    	prettyNum(nrow(x$theta), big.mark = ","), " documents; ",
+    	prettyNum(ncol(x$phi), big.mark = ","), " features.",
         "\n", sep = "")
 }
 
 #' Extract most likely terms
 #'
-#' `terms()` returns the most likely terms, or words, for topics based on the
-#' `phi` parameter.
+#' `terms()` returns the most likely terms for topics based on the `phi` parameter.
 #' @param x a LDA model fitted by [textmodel_seededlda()] or [textmodel_lda()].
-#' @param n number of terms to be extracted.
-#' @details Users can access the original matrix `x$phi` for likelihood scores.
-#' @returns a character matrix with the most frequent words in each topic.
+#' @param n the number of terms to be extracted.
+#' @details Topic terms are sorted in the descending order within topics based on
+#'    the values in `x$phi`.
+#' @returns Returns a character matrix with the most frequent words in each topic.
 #' @export
 terms <- function(x, n = 10) {
     UseMethod("terms")
@@ -148,6 +151,8 @@ topics <- function(x, min_prob = 0, select = NULL) {
 #' @method topics textmodel_lda
 topics.textmodel_lda <- function(x, min_prob = 0, select = NULL) {
 
+	x <- upgrade_lda(x)
+
     min_prob <- check_double(min_prob, min = 0, max = 1)
     if (is.null(select)) {
         j <- rep(TRUE, ncol(x$theta))
@@ -168,7 +173,7 @@ topics.textmodel_lda <- function(x, min_prob = 0, select = NULL) {
     result <- factor(k, labels = colnames(theta),
                      levels = seq_len(ncol(theta)))
     names(result) <- rownames(theta)
-    result[rowSums(x$data) == 0 | l] <- NA
+    result[x$ntoken == 0 | l] <- NA
     return(result)
 }
 
@@ -180,8 +185,7 @@ tfm <- function(x, dictionary, levels = 1,
                 case_insensitive = TRUE,
                 weight = 0.01, residual = 1,
                 old = FALSE,
-                ...,
-                verbose = quanteda_options("verbose")) {
+                ...) {
 
     valuetype <- match.arg(valuetype)
     residual <- as.integer(residual)
@@ -189,6 +193,7 @@ tfm <- function(x, dictionary, levels = 1,
     if (!quanteda::is.dictionary(dictionary))
         stop("dictionary must be a dictionary object", call. = FALSE)
 
+    docvars(x) <- NULL # sanitize dfm
     dict <- flatten_dictionary(dictionary, levels)
     key <- names(dict)
     feat <- featnames(x)
@@ -203,11 +208,15 @@ tfm <- function(x, dictionary, levels = 1,
     }
 
     x <- dfm_trim(x, ..., verbose = FALSE)
-    x <- dfm_group(x, rep("text", ndoc(x)))
+    x <- dfm_group(x, rep("text", ndoc(x)), verbose = FALSE)
     y <- Matrix(nrow = 0, ncol = length(feat), sparse = TRUE)
     for (i in seq_along(dict)) {
-        temp <- dfm_select(x, pattern = dict[i], verbose = FALSE)
-        temp <- dfm_match(temp, features = feat)
+        temp <- dfm_select(x, dict[i], padding = TRUE, verbose = FALSE)
+        if (utils::packageVersion("quanteda") >= "4.2.0") {
+        	temp <- dfm_match(temp, features = feat, verbose = FALSE)
+        } else {
+        	temp <- dfm_match(temp, features = feat)
+        }
         y <- rbind(y, as(temp, "dgCMatrix"))
     }
     rownames(y) <- key

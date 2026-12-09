@@ -1,3 +1,38 @@
+## Changes in v1.5.0
+
+- Significantly reduce the execution time of distributed LDA by improving random number generation.
+- Add `include_data` to reduce the size of the fitted objects when it is set to `FALSE`.
+- Replace for-loops with Armadillo's vectorized operations to simplify the C++ code.
+- Make the structure of `textmodel_lda` objects more consistent.
+
+## Changes in v1.4.4
+
+- Fix texts to pass checks on CRAN.
+
+## Changes in v1.4.3
+
+- Add `as.dictionary` to create a dictionary object from topic terms.
+- Suppress messages from internal functions.
+- Move **quanteda** from Depends to Imports.
+
+## Changes in v1.4.2
+
+- Fix tests for **quanteda** v4.2.0.
+
+## Changes in v1.4.1
+
+- Fix regression in 1.4.0 on Linux-like OS.
+
+## Changes in v1.4.0
+
+- Use configure to link the TBB library on MacOS.
+- Add `adjust_alpha` as an experimental argument to optimize `alpha` automatically.
+- Add `update_model` to update terms of existing models to classify documents with unseen words more accurately.
+
+## Changes in v1.3.2
+
+- Improve the way to convert `std::vector` to `arma::mat`.
+
 ## Changes in v1.3.1
 
 - Fix C++ code for Armadillo v14.

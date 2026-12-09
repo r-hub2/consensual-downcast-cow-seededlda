@@ -2,7 +2,7 @@
 % Please edit documentation in R/seededlda.R
 \name{textmodel_seededlda}
 \alias{textmodel_seededlda}
-\title{Semisupervised Latent Dirichlet allocation}
+\title{Semisupervised latent Dirichlet allocation}
 \usage{
 textmodel_seededlda(
   x,
@@ -17,7 +17,9 @@ textmodel_seededlda(
   alpha = 0.5,
   beta = 0.1,
   gamma = 0,
+  adjust_alpha = 0,
   batch_size = 1,
+  include_data = TRUE,
   ...,
   verbose = quanteda_options("verbose")
 )
@@ -53,9 +55,15 @@ reaching \code{max_iter}. See details.}
 paragraphs. When \code{gamma > 0}, Gibbs sampling of topics for the current
 document is affected by the previous document's topics.}
 
+\item{adjust_alpha}{[experimental] if \code{adjust_alpha > 0}, automatically adjust
+\code{alpha} by the size of the topics. The smallest value of adjusted \code{alpha}
+will be \code{alpha * (1 - adjust_alpha)}.}
+
 \item{batch_size}{split the corpus into the smaller batches (specified in
 proportion) for distributed computing; it is disabled when a batch include
 all the documents \code{batch_size = 1.0}. See details.}
+
+\item{include_data}{if \code{TRUE}, save \code{x} in the fitted object.}
 
 \item{...}{passed to \link[quanteda:dfm_trim]{quanteda::dfm_trim} to restrict seed words based on
 their term or document frequency. This is useful when glob patterns in the
@@ -68,7 +76,7 @@ fitting.}
 The same as \code{\link[=textmodel_lda]{textmodel_lda()}} with extra elements for \code{dictionary}.
 }
 \description{
-Implements semisupervised Latent Dirichlet allocation
+Implements semisupervised latent Dirichlet allocation
 (Seeded LDA). \code{textmodel_seededlda()} allows users to specify
 topics using a seed word dictionary. Users can run Seeded Sequential LDA by
 setting \code{gamma > 0}.
@@ -107,7 +115,4 @@ doi:10.1177/0894439320907027. \emph{Social Science Computer Review}.
 Watanabe, Kohei & Baturo, Alexander. (2023). "Seeded Sequential LDA:
 A Semi-supervised Algorithm for Topic-specific Analysis of Sentences".
 doi:10.1177/08944393231178605. \emph{Social Science Computer Review}.
-}
-\seealso{
-\link[keyATM:keyATM]{keyATM}
 }

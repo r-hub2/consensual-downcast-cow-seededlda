@@ -34,8 +34,11 @@
  *   http://www.arbylon.net/publications/text-est.pdf
  */
 
+//#include "array.h"
+
+#define ARMA_NO_DEBUG
+#include <RcppArmadillo.h>
 #include "lib.h"
-#include "array.h"
 #include "dev.h"
 #include <chrono>
 
@@ -48,37 +51,47 @@ using namespace quanteda;
 class LDA {
 
     public:
-    // --- model parameters and variables ---
+    // variables
+    // TODO: change to std::size_t
     int M; // dataset size (i.e., number of docs)
     int V; // vocabulary size
     int K; // number of topics
     int N; // total number of words
-    std::vector<double> alpha, beta; // parameters for smoothing, size K
+
+    //std::vector<double> alpha, beta; // parameters for smoothing, size K
+    arma::colvec alpha, beta; // parameters for smoothing, size K;
+    arma::colvec epsilon;
+    double adjust; // adjust alpha by nwsum
     double Vbeta, Kalpha; // parameters for smoothing
     int max_iter; // number of Gibbs sampling iterations
-    int iter; // the iteration at which the model was saved
+    int iter; // the current iteration of the training
     double min_delta; // criteria for convergence
     int random; // seed for random number generation
     int batch; // size of subsets to distribute
     bool verbose; // print progress messages
-    int thread; // numebr of thread in parallel processing
+    int thread; // numeber of thread in parallel processing
 
     // topic transition
     double gamma; // parameter for topic transition
-    std::vector<bool> first; // first[i], documents i are first sentence, size M
+    std::vector<bool> fd; // fd[m], documents m are first sentences, size M
 
-    arma::sp_mat data; // transposed document-feature matrix
+    //arma::sp_mat data; // transposed document-feature matrix
     Texts texts; // individual words
     Texts z; // topic assignments for words, size M x doc.size()
-    Array nw; // nw[i][j]: number of instances of word/term i assigned to topic j, size V x K
-    Array nd; // nd[i][j]: number of words in document i assigned to topic j, size M x K
-    Array nwsum; // nwsum[j]: total number of words assigned to topic j, size K
-    Array ndsum; // nasum[i]: total number of words in document i, size M
+    arma::mat nw; // nw[k][v]: number of instances of word/term v assigned to topic k, size K x V
+    arma::mat nd; // nd[k][m]: number of words in document m assigned to topic k, size K x M
+    arma::colvec nwsum; // nwsum[k]: total number of words assigned to topic k, size K
+    arma::rowvec ndsum; // ndsum[m]: total number of words in document m, size M
 
     // prediction with fitted model
     bool fitted;
-    Array nw_ft;
-    Array nwsum_ft;
+    arma::mat nw_ft;
+    arma::colvec nwsum_ft;
+
+    // seed words
+	bool seeded;
+    arma::mat nw_sw;
+	arma::colvec nwsum_sw;
 
     // estimated parameters
     arma::mat theta; // theta: document-topic distributions, size M x K
@@ -86,48 +99,52 @@ class LDA {
 
     // random number generators
     std::default_random_engine generator;
-    std::uniform_real_distribution<double> random_prob;
     std::uniform_int_distribution<int> random_topic;
+    std::uniform_real_distribution<double> random_prob;
 
     // --------------------------------------
 
     // constructor
-    LDA(int K, std::vector<double> alpha, std::vector<double> beta, double gamma, int max_iter, double min_delta,
+    LDA(int k, std::vector<double> alpha, std::vector<double> beta, double gamma,
+        int max_iter, double min_delta, double adjust,
         int random, int batch, bool verbose, int thread);
 
     // set default values for variables
-    void set_default_values();
-    void set_data(arma::sp_mat mt, std::vector<bool> first);
-    void set_fitted(arma::sp_mat mt);
+    void set_default_values(int k);
+    void set_data(const arma::sp_mat &mt, const std::vector<bool> &first);
+    void set_fitted(const arma::sp_mat &mt);
+    void set_seed(const arma::sp_mat &mt);
 
     // init for estimation
     int initialize();
 
     // estimate LDA model using Gibbs sampling
     void estimate();
-    int sample(int m, int n, int w, std::vector<double> &prob, Array &nw_tp, Array &nwsum_tp);
+    int sample(int m, int n, int w, const arma::colvec &prob,
+               arma::mat &nw__, arma::colvec &nwsum__,
+               std::default_random_engine &generator__);
     void compute_theta();
     void compute_phi();
 
 };
 
-LDA::LDA(int K, std::vector<double> alpha, std::vector<double> beta, double gamma, int max_iter,
-         double min_delta, int random, int batch, bool verbose, int thread) {
+LDA::LDA(int k, std::vector<double> alpha, std::vector<double> beta, double gamma, int max_iter,
+         double min_delta, double adjust, int random, int batch, bool verbose, int thread) {
+
+	set_default_values(k);
 
     if (verbose)
         Rprintf("Fitting LDA with %d topics\n", K);
 
-    set_default_values();
-    this->K = K;
-
     if (K == (int)alpha.size()) {
-    	this->alpha = alpha;
+    	this->alpha = arma::conv_to<arma::colvec>::from(alpha);
     } else {
     	throw std::invalid_argument("Invalid alpha");
     }
+    this->adjust = adjust;
 
     if (K == (int)beta.size()) {
-    	this->beta = beta;
+    	this->beta = arma::conv_to<arma::colvec>::from(beta);
     } else {
     	throw std::invalid_argument("Invalid beta");
     }
@@ -145,48 +162,83 @@ LDA::LDA(int K, std::vector<double> alpha, std::vector<double> beta, double gamm
 
 }
 
-void LDA::set_default_values() {
+void LDA::set_default_values(int k) {
 
+	K = k;
     M = 0;
     V = 0;
-    K = 100;
     N = 0;
-    alpha = std::vector<double>(K, 0.5);
-    beta = std::vector<double>(K, 0.1);
+    alpha = arma::colvec(K, arma::fill::value(0.5));
+    beta = arma::colvec(K, arma::fill::value(0.1));
+    epsilon = arma::colvec(K, arma::fill::zeros);
+    adjust = 0;
     max_iter = 2000;
     iter = 0;
     verbose = false;
     min_delta = -1.0;
     random = 1234;
     gamma = 0;
-    first = std::vector<bool>(M);
+    fd = std::vector<bool>(M);
     thread = -1;
     fitted = false;
+    seeded = false;
 
 }
 
-void LDA::set_data(arma::sp_mat mt, std::vector<bool> first) {
+void LDA::set_data(const arma::sp_mat &mt, const std::vector<bool> &first) {
 
-    data = mt.t();
+	arma::sp_mat data = mt.t();
     M = data.n_cols;
     V = data.n_rows;
     N = arma::accu(data);
-    this->first = first;
+
+	if ((int)first.size() != M)
+		throw std::invalid_argument("Invalid first");
+
+    ndsum = arma::sum(data, 0);
+    fd = first;
+
+    texts = Texts(M);
+    for (int m = 0; m < M; m++) {
+    	texts[m] = Text(ndsum(m));
+    	arma::sp_mat::const_col_iterator it = data.begin_col(m);
+    	arma::sp_mat::const_col_iterator it_end = data.end_col(m);
+    	int i = 0;
+    	for(; it != it_end; ++it) {
+    		int w = it.row();
+    		int F = *it;
+    		for (int f = 0; f < F; f++) {
+    			texts[m][i] = w;
+    			i++;
+    		}
+    	}
+    }
 
     //printf("M = %d, V = %d\n", M, V);
 }
 
-void LDA::set_fitted(arma::sp_mat words) {
-
-    if ((int)words.n_rows != V || (int)words.n_cols != K) {
-        throw std::invalid_argument("Invalid word matrix");
-    }
+void LDA::set_fitted(const arma::sp_mat &words) {
 	if (arma::accu(words) > 0) {
+	    if ((int)words.n_rows != V || (int)words.n_cols != K)
+	        throw std::invalid_argument("Invalid word matrix");
 	    if (verbose)
 	        Rprintf(" ...loading fitted model\n");
-	    nw_ft = Array(words);
-	    nwsum_ft = Array(arma::sum(words, 0));
+	    nw_ft = arma::mat(words.t());
+	    nwsum_ft = arma::sum(nw_ft, 1);
 	    fitted = true;
+	}
+}
+
+void LDA::set_seed(const arma::sp_mat &seeds) {
+
+	if (arma::accu(seeds) > 0) {
+		if ((int)seeds.n_rows != K || (int)seeds.n_cols != V)
+			throw std::invalid_argument("Invalid seed matrix");
+		if (verbose)
+			Rprintf(" ...loading seed words\n");
+		nw_sw = arma::mat(seeds);
+		nwsum_sw = arma::sum(nw_sw, 1);
+		seeded = true;
 	}
 }
 
@@ -202,57 +254,43 @@ int LDA::initialize() {
     theta = arma::mat(M, K, arma::fill::zeros);
     phi = arma::mat(K, V, arma::fill::zeros);
 
-    nw = Array(V, K);
-    nd = Array(M, K);
-    nwsum = Array(K);
-    ndsum = Array(arma::sum(data, 0));
+    nw = arma::mat(K, V, arma::fill::zeros);
+    nd = arma::mat(K, M, arma::fill::zeros);
+    nwsum = arma::colvec(K, arma::fill::zeros);
 
-	Kalpha = 0;
-	for (auto& a : alpha)
-		Kalpha += a;
-	Vbeta = 0;
-	for (auto& b : beta)
-		Vbeta += V * b / K;
+	Kalpha = arma::accu(alpha);
+	Vbeta = arma::accu(V * beta / K);
 
-    // initialize z and texts
-    z = Texts(M);
-    texts = Texts(M);
-    for (int m = 0; m < M; m++) {
-        z[m] = Text(ndsum.at(m));
-        texts[m] = Text(ndsum.at(m));
-        arma::sp_mat::const_col_iterator it = data.begin_col(m);
-        arma::sp_mat::const_col_iterator it_end = data.end_col(m);
-        int i = 0;
-        for(; it != it_end; ++it) {
-            int w = it.row();
-            int F = *it;
-            for (int f = 0; f < F; f++) {
-                texts[m][i] = w;
-                i++;
-            }
-        }
-    }
     //dev::Timer timer;
     //dev::start_timer("Set z", timer);
+    z = Texts(M);
     for (int m = 0; m < M; ++m) {
-        if (texts[m].empty()) continue;
+    	z[m] = Text((int)ndsum(m));
         for (std::size_t i = 0; i < texts[m].size(); i++) {
-            int topic = random_topic(generator);
+            unsigned int topic = random_topic(generator);
             int w = texts[m][i];
             z[m][i] = topic;
             // number of words in document m assigned to topic j
-            nd.at(m, topic) += 1;
+            nd(topic, m) += 1;
             // number of instances of word w assigned to topic j
-            nw.at(w, topic) += 1;
+            nw(topic, w) += 1;
             // total number of words assigned to topic j
-            nwsum.at(topic) += 1;
+            nwsum(topic) += 1;
         }
     }
     //dev::stop_timer("Set z", timer);
+
+    // compute epsilon by the size of topics
+	if (adjust > 0) {
+	    epsilon = (alpha / nwsum) * adjust;
+	}
     return 0;
 }
 
 void LDA::estimate() {
+
+	if (seeded)
+		nw += nw_sw; // add pseudo count
 
     if (verbose && thread > 1 && batch != M) {
         Rprintf(" ...using up to %d threads for distributed computing\n", thread);
@@ -278,53 +316,59 @@ void LDA::estimate() {
 
         change = 0;
 #if QUANTEDA_USE_TBB
+        tbb::enumerable_thread_specific<std::default_random_engine> gen(generator);
         tbb::task_arena arena(thread);
         arena.execute([&]{
             tbb::parallel_for(tbb::blocked_range<int>(0, M, batch), [&](tbb::blocked_range<int> r) {
+            	auto &generator__ = gen.local();
                 int begin = r.begin();
                 int end = r.end();
 #else
+                //auto &generator__ = generator; // disagree with TBB code
+                std::default_random_engine generator__(generator);
                 int begin = 0;
                 int end = M;
 #endif
+
                 // partitions must match first documents when gamma > 0
                 if (gamma > 0) {
-                    while (begin != 0 && !first[begin]) begin--;
-                    while (end != M && !first[end]) end--;
+                    while (begin != 0 && !fd[begin]) begin--;
+                    while (end != M && !fd[end]) end--;
                 }
 
 				// local topic assignment
-                Array nw_tp(V, K);
-                Array nwsum_tp(K);
-                int change_tp = 0;
+                arma::mat nw__(K, V, arma::fill::zeros);
+                arma::colvec nwsum__(K, arma::fill::zeros);
+                arma::colvec prob(K, arma::fill::value(1.0 / K));
+                int change__ = 0;
                 for (int i = 0; i < iter_inc; i++) {
-                    //for (int m = r.begin(); m < r.end(); ++m) {
                     for (int m = begin; m < end; ++m) {
                         // topic of the previous document
-                        std::vector<double> prob(K);
-                        for (int k = 0; k < K; k++) {
-                            if (gamma == 0 || first[m] || m == 0) {
-                                prob[k] = 1.0 / K;
-                            } else {
-                                prob[k] = pow((nd.at(m - 1, k) + alpha[k]) /
-                                	         (ndsum.at(m - 1) + K * alpha[k]), gamma);
-                            }
+                        if (gamma == 0 || fd[m] || m == 0) {
+                        	prob.fill(1.0 / K);
+                        } else {
+                            prob = pow((nd.col(m - 1) + alpha) / (ndsum(m - 1) + K * alpha), gamma);
                         }
                         if (texts[m].empty()) continue;
                         for (std::size_t n = 0; n < texts[m].size(); n++) {
                             int w = texts[m][n];
-                            unsigned int topic = sample(m, n, w, prob, nw_tp, nwsum_tp);
+                            unsigned int topic = sample(m, n, w, prob, nw__, nwsum__,
+                                                        generator__);
                             if (z[m][n] != topic) {
-                                change_tp++;
+                                change__++;
                                 z[m][n] = topic;
                             }
                         }
                     }
                 }
                 mutex_sync.lock();
-                change += change_tp;
-                nw += nw_tp;
-                nwsum += nwsum_tp;
+                change += change__;
+                nw += nw__;
+                nwsum += nwsum__;
+                // adjust alpha by the changes in sizes
+                if (adjust > 0) {
+                	alpha = arma::clamp(alpha + (epsilon % nwsum__), 0, arma::datum::inf);
+                }
                 mutex_sync.unlock();
 #if QUANTEDA_USE_TBB
             }, tbb::static_partitioner());
@@ -346,46 +390,48 @@ void LDA::estimate() {
         change_pv = change;
         iter += iter_inc;
     }
+
+    if (seeded)
+    	nwsum += nwsum_sw;
     if (verbose)
         Rprintf(" ...computing theta and phi\n");
+
+    compute_theta();
+    compute_phi();
+
     if (verbose)
         Rprintf(" ...complete\n");
 }
 
 int LDA::sample(int m, int n, int w,
-                std::vector<double> &prob,
-                Array &nw_tp, Array &nwsum_tp) {
+                const arma::colvec &prob,
+                arma::mat &nw__, arma::colvec &nwsum__,
+                std::default_random_engine &generator__) {
 
     // remove z_i from the count variables
     int topic = z[m][n];
-    //Rcout << "topic:" << topic << "\n";
-    nw_tp.at(w, topic) -= 1;
-    nwsum_tp.at(topic) -= 1;
-    nd.at(m, topic) -= 1;
-    std::vector<double> p(K, 0);
+    nw__(topic, w) -= 1;
+    nwsum__(topic) -= 1;
+    nd(topic, m) -= 1;
 
-    // do multinomial sampling via cumulative method
-    for (int k = 0; k < K; k++) {
-    	if (fitted) {
-    		p[k] = ((nw.at(w, k) + nw_tp.at(w, k) + nw_ft.at(w, k) + beta[k]) /
-    			    (nwsum.at(k) + nwsum_tp.at(k) + nwsum_ft.at(k) + Vbeta)) *
-    			   ((nd.at(m, k) + alpha[k]) /
-    			    (ndsum.at(m) + Kalpha)) * prob[k];
-    	} else {
-    		p[k] = ((nw.at(w, k) + nw_tp.at(w, k) + beta[k]) /
-    			    (nwsum.at(k) + nwsum_tp.at(k) + Vbeta)) *
-    			   ((nd.at(m, k) + alpha[k]) /
-    				(ndsum.at(m) + Kalpha)) * prob[k];
-    	}
+    arma::colvec p(K, arma::fill::zeros);
+    if (fitted) {
+    	p = ((nw.col(w) + nw__.col(w) + nw_ft.col(w) + beta) /
+    	     (nwsum + nwsum__ + nwsum_ft + Vbeta)) %
+    	    ((nd.col(m) + alpha) / (ndsum(m) + Kalpha)) % prob;
+    } else {
+	    p = ((nw.col(w) + nw__.col(w) + beta) /
+	         (nwsum + nwsum__ + Vbeta)) %
+	        ((nd.col(m) + alpha) / (ndsum(m) + Kalpha)) % prob;
     }
+
     // cumulate multinomial parameters
-    for (int k = 1; k < K; k++) {
-        p[k] += p[k - 1];
-    }
-    // scaled sample because of unnormalized p[]
-    double u = random_prob(generator) * p[K - 1];
+    p = arma::cumsum(p);
 
-    // rejection sampling
+    // scaled sample because of unnormalized p[]
+    double u = random_prob(generator__) * p[K - 1];
+
+    // inverse-CDF sampling
     for (int k = 0; k < K; k++) {
         topic = k;
         if (p[k] > u) {
@@ -394,28 +440,36 @@ int LDA::sample(int m, int n, int w,
     }
 
     // add newly estimated z_i to count variables
-    nw_tp.at(w, topic) += 1;
-    nwsum_tp.at(topic) += 1;
-    nd.at(m, topic) += 1;
-
+    nw__(topic, w) += 1;
+    nwsum__(topic) += 1;
+    nd(topic, m) += 1;
     return topic;
 }
 
 void LDA::compute_theta() {
+
+	if (adjust > 0) {
+		// update for floating point errors
+		Kalpha = 0;
+		for (auto& a : alpha)
+			Kalpha += a;
+	}
+
     for (int m = 0; m < M; m++) {
         for (int k = 0; k < K; k++) {
-            theta.at(m, k) = (nd.at(m, k) + alpha[k]) / (ndsum.at(m) + Kalpha);
+            theta(m, k) = (nd(k, m) + alpha[k]) / (ndsum(m) + Kalpha);
         }
     }
 }
 
 void LDA::compute_phi() {
+
     for (int k = 0; k < K; k++) {
         for (int w = 0; w < V; w++) {
         	if (fitted) {
-            	phi.at(k, w) = (nw.at(w, k) + nw_ft.at(w, k) + beta[k]) / (nwsum.at(k) + nwsum_ft.at(k) + Vbeta);
+            	phi(k, w) = (nw(k, w) + nw_ft(k, w) + beta[k]) / (nwsum(k) + nwsum_ft(k) + Vbeta);
         	} else {
-        		phi.at(k, w) = (nw.at(w, k) + beta[k]) / (nwsum.at(k) + Vbeta);
+        		phi(k, w) = (nw(k, w) + beta[k]) / (nwsum(k) + Vbeta);
         	}
         }
     }

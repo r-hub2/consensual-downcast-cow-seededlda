@@ -22,7 +22,7 @@ test_that("divergence() is working", {
 
 	# in-sample
 	div1 <- divergence(lda)
-	expect_equal(div1, 0.33, tolerance = 0.01)
+	expect_equal(div1, 0.35, tolerance = 0.01)
 
 	toks_val <- tokens(data_corpus_moviereviews[501:600],
 					   remove_punct = TRUE,
@@ -38,7 +38,7 @@ test_that("divergence() is working", {
 		div2 <- divergence(lda, newdata = dfmt_val, max_iter = 100, verbose = TRUE),
 		"Fitting LDA with 5 topics.*"
 	)
-	expect_equal(div2, 0.34, tolerance = 0.01)
+	expect_equal(div2, 0.36, tolerance = 0.01)
 })
 
 test_that("perplexity() is working", {
@@ -69,7 +69,7 @@ test_that("regularize is working", {
 
     # LDA
     expect_equal(divergence(lda),
-                 0.34, tolerance = 0.01)
+                 0.35, tolerance = 0.01)
 
     expect_gt(divergence(lda, regularize = FALSE),
               divergence(lda, regularize = TRUE))
@@ -78,7 +78,7 @@ test_that("regularize is working", {
               divergence(lda, min_size = 0.1))
 
     expect_equal(divergence(slda),
-                 0.29, tolerance = 0.02)
+                 0.32, tolerance = 0.01)
 
     expect_true(divergence(lda, 0.05) != divergence(lda, 0.01))
     expect_error(
@@ -160,17 +160,28 @@ test_that("get_threads are working", {
 	Sys.setenv("OMP_THREAD_LIMIT" = 2)
 	expect_equal(
 		seededlda:::get_threads(),
-		ifelse(quanteda::info_tbb()$enabled, 2, 1)
+		ifelse(seededlda::info_tbb()$enabled, 2, 1)
 	)
 	Sys.unsetenv("OMP_THREAD_LIMIT")
 
 	Sys.setenv("RCPP_PARALLEL_NUM_THREADS" = 3)
 	expect_equal(
 		seededlda:::get_threads(),
-		ifelse(quanteda::info_tbb()$enabled, 3, 1)
+		ifelse(seededlda::info_tbb()$enabled, 3, 1)
 	)
 	Sys.unsetenv("RCPP_PARALLEL_NUM_THREADS")
 
 	options("seededlda_threads" = NULL)
 })
 
+test_that("as.dictionary is working", {
+
+	dict1 <- as.dictionary(lda)
+	expect_true(is.dictionary(dict1))
+	expect_true(all(lengths(dict1) == 10))
+
+	dict2 <- as.dictionary(slda, n = 20)
+	expect_true(is.dictionary(dict2))
+	expect_identical(names(dict2), c("romance", "sifi", "other" ))
+	expect_true(all(lengths(dict2) == 20))
+})

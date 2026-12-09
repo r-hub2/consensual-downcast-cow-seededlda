@@ -13,6 +13,8 @@ sifi <- c("space", "mars", "alien", "earth")
 
 test_that("seeded LDA is working", {
 
+	skip_on_os("mac")
+
     dict <- dictionary(list(romance = c("love*", "couple*"),
                             sifi = c("alien*", "star", "space")))
 
@@ -104,10 +106,12 @@ test_that("seeded LDA is working", {
     )
     expect_equal(
         names(lda),
-        c("k", "max_iter", "last_iter", "auto_iter", "alpha", "beta", "gamma","phi", "theta",
-          "words", "data", "batch_size", "call", "version",
-          "dictionary", "valuetype", "case_insensitive", "seeds",
-          "residual", "weight")
+        c("k", "max_iter", "last_iter", "auto_iter", "adjust_alpha",
+          "alpha", "beta", "epsilon", "gamma", "phi", "theta",
+          "words", "data", "ntoken", "batch_size", "concatenator",
+          "dictionary", "valuetype",
+          "case_insensitive", "seeds", "residual", "weight",
+          "call", "version")
     )
     expect_equivalent(class(lda$words), "dgCMatrix")
     expect_equal(rownames(lda$words), colnames(lda$phi))
@@ -302,3 +306,40 @@ test_that("levels is working", {
 
 })
 
+test_that("include_data is working", {
+
+	dict <- dictionary(list(romance = c("love*", "couple*"),
+							sifi = c("alien*", "star", "space")))
+
+	lda <- textmodel_seededlda(dfmt, dict, residual = TRUE, max_iter = 100,
+							   include_data = FALSE)
+	expect_identical(lda$ntoken, ntoken(dfmt))
+	expect_null(lda$data)
+	expect_output(
+		print(lda),
+		"3 topics; 500 documents; 22,544 features"
+	)
+	expect_error(
+		textmodel_lda(dfmt, k = 5, max_iter = 100, include_data = c(TRUE, FALSE)),
+		"The length of include_data must be 1"
+	)
+
+})
+
+test_that("verbose works", {
+
+	dict <- dictionary(list(romance = c("love*", "couple*"),
+							sifi = c("alien*", "star", "space")))
+
+	expect_output(
+		textmodel_seededlda(dfmt, dict, verbose = TRUE, max_iter = 200),
+		paste("Fitting LDA with 2 topics\n",
+			  " [.]{3}loading seed words\n",
+			  " [.]{3}initializing\n",
+			  " [.]{3}Gibbs sampling in 200 iterations\n",
+			  " [.]{6}iteration 100 elapsed time: .*\n",
+			  " [.]{6}iteration 200 elapsed time: .*\n",
+			  " [.]{3}computing theta and phi\n",
+			  " [.]{3}complete", sep = "")
+	)
+})

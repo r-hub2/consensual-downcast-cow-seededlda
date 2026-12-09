@@ -2,7 +2,7 @@
 % Please edit documentation in R/seqlda.R
 \name{textmodel_seqlda}
 \alias{textmodel_seqlda}
-\title{Sequential Latent Dirichlet allocation}
+\title{Sequential latent Dirichlet allocation}
 \usage{
 textmodel_seqlda(
   x,
@@ -13,6 +13,7 @@ textmodel_seqlda(
   beta = 0.1,
   batch_size = 1,
   model = NULL,
+  include_data = TRUE,
   verbose = quanteda_options("verbose")
 )
 }
@@ -37,6 +38,8 @@ all the documents \code{batch_size = 1.0}. See details.}
 \item{model}{a fitted LDA model; if provided, \code{textmodel_lda()} inherits
 parameters from an existing model. See details.}
 
+\item{include_data}{if \code{TRUE}, save \code{x} in the fitted object.}
+
 \item{verbose}{logical; if \code{TRUE} print diagnostic information during
 fitting.}
 }
@@ -44,7 +47,7 @@ fitting.}
 The same as \code{\link[=textmodel_lda]{textmodel_lda()}}
 }
 \description{
-Implements Sequential Latent Dirichlet allocation (Sequential LDA).
+Implements sequential latent Dirichlet allocation (Sequential LDA).
 \code{textmodel_seqlda()} allows the users to classify sentences of texts. It
 considers the topics of previous document in inferring the topics of currency
 document. \code{textmodel_seqlda()} is a shortcut equivalent to

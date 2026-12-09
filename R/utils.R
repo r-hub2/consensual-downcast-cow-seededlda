@@ -93,6 +93,9 @@ perplexity.textmodel_lda <- function(x, newdata = NULL, ...) {
 			x <- textmodel_lda(newdata, model = x, ...)
 		})
 	}
+	if (is.null(x$data))
+		stop("x must include data to compute perplexity")
+
 	#exp(-sum(log(x$theta %*% x$phi[,featnames(x$data)]) * x$data) / sum(x$data))
 	mat <- as(x$data, "TsparseMatrix")
 	exp(-sum(log(colSums(x$phi[,mat@j + 1] * t(x$theta)[,mat@i + 1])) * mat@x) / sum(mat@x))
@@ -115,6 +118,29 @@ sizes.textmodel_lda <- function(x) {
     return(p)
 }
 
+#' Create a dictionary from topic terms
+#'
+#' `as.dictionary()` creates a [quanteda::dictionary] object from top topic terms.
+#' @param x a model fitted by [textmodel_lda()].
+#' @export
+#' @param n the number of terms in the dictionary for each topic.
+#' @param separator the character in between multi-word dictionary values.
+#' @param ... not used.
+#' @return Returns a [quanteda::dictionary] object.
+#' @method as.dictionary textmodel_lda
+as.dictionary.textmodel_lda <- function(x, n = 10, separator = NULL, ...) {
+	if (is.null(separator)) {
+		if (is.null(x$concatenator)) {
+			# for v1.4.2 or earlier
+			separator <- meta(x$data, field = "concatenator", type = "object")
+		} else {
+			separator <- x$concatenator
+		}
+	}
+	lis <- as.list(as.data.frame.matrix(terms(x, n = n)))
+	dictionary(lis, separator = separator)
+}
+
 get_threads <- function() {
 
 	# respect other settings
@@ -129,4 +155,18 @@ get_threads <- function() {
 		stop("seededlda_threads must be an integer")
 	}
 	return(value)
+}
+
+#' Get information on TBB library
+#' @keywords internal
+#' @export
+info_tbb <- function() {
+	list("enabled" = cpp_tbb_enabled(),
+		 "max_threads" = cpp_get_max_thread())
+}
+
+upgrade_lda <- function(x) {
+	if (is.null(x$ntoken)) # before v1.5.0
+		x$ntoken <- ntoken(x$data)
+	return(x)
 }
